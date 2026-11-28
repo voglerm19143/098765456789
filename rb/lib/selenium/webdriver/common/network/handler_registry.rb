@@ -23,8 +23,8 @@ module Selenium
       #
       # Holds the authentication handlers and answers the challenges their intercepts block. Each handler has an
       # intercept of its own, and network.authRequired is subscribed to while there is a handler. A challenge's
-      # handlers run last added first until one answers it; one that raises cancels the challenge, and its error
-      # is raised at the next command.
+      # handlers run last added first until one answers it; one that raises before answering cancels the challenge,
+      # and its error is raised at the next command.
       #
       # @api private
       #
@@ -117,25 +117,27 @@ module Selenium
                 (handler.user_context.nil? || handler.user_context == params.user_context)
             end
           end
-          challenge = AuthenticationChallenge.new(params)
-          answer(challenge, consult(challenge, handlers.reverse))
+          challenge = AuthenticationChallenge.new(params, @network)
+          action = consult(challenge, handlers.reverse)
+          answer(challenge, action) if action
         end
 
+        # @return [Symbol, nil] how to answer a challenge no handler answered
         def consult(challenge, handlers)
-          handlers.each do |handler|
+          answered = handlers.any? do |handler|
             handler.block.call(challenge)
-            break if challenge.answer
+            challenge.answered?
           end
-          challenge.answer || {action: :default}
+          :default unless answered
         # Nothing above a listener thread can handle what escapes it, and test assertions are not StandardErrors
         rescue Exception => e # rubocop:disable Lint/RescueException
           @errors.add(e)
-          {action: :cancel}
+          :cancel unless challenge.answered?
         end
 
         # TODO: consider letting users register their own handler for errors their code can neither cause nor prevent
-        def answer(challenge, args)
-          @network.continue_with_auth(request: challenge.id, **args)
+        def answer(challenge, action)
+          @network.continue_with_auth(request: challenge.id, action: action)
         rescue Error::WebDriverError => e
           WebDriver.logger.error("Could not answer the authentication challenge: #{e.class}: #{e.message}",
                                  id: :network)

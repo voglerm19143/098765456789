@@ -262,7 +262,44 @@ module Selenium
           expect { errors.check }.to raise_error(ArgumentError, /username expected string/)
         end
 
-        it 'logs an answer the browser refuses, since no handler caused it' do
+        it 'stores the error of a handler that raises after answering, sending nothing more' do
+          handle = add(proc { |challenge|
+            challenge.cancel
+            raise ArgumentError, 'boom'
+          })
+
+          emit_challenge(intercepts: [registry.intercept(handle)])
+
+          expect(answered).to eq([{'request' => 'request-1', 'action' => 'cancel'}])
+          expect { errors.check }.to raise_error(ArgumentError, 'boom')
+          expect(connection.sent('network.continueWithAuth').size).to eq(1)
+        end
+
+        it 'stores an answer the browser refuses that the handler does not rescue, then cancels' do
+          connection.errors['network.continueWithAuth'] = 'unknown error'
+          handle = add(proc { |challenge| challenge.authenticate(username: 'user', password: 'pass') })
+
+          emit_challenge(intercepts: [registry.intercept(handle)])
+
+          expect(answered(count: 2).map { |answer| answer['action'] }).to eq(%w[provideCredentials cancel])
+          expect { errors.check }.to raise_error(Error::UnknownError)
+        end
+
+        it 'consults no further handler once the request is gone' do
+          connection.errors['network.continueWithAuth'] = 'no such request'
+          allow(WebDriver.logger).to receive(:error)
+          first = add(logging(:first))
+          second = add(proc(&:cancel))
+
+          emit_challenge(intercepts: [registry.intercept(first), registry.intercept(second)])
+          answered
+
+          expect(log).to be_empty
+          expect(connection.sent('network.continueWithAuth').size).to eq(1)
+          expect { errors.check }.not_to raise_error
+        end
+
+        it 'logs a default answer the browser refuses, since no handler caused it' do
           logged = Queue.new
           allow(WebDriver.logger).to receive(:error) { |message, **opts| logged << message if opts[:id] == :network }
           connection.errors['network.continueWithAuth'] = 'no such request'

@@ -27,13 +27,16 @@ module Selenium
 
       class AuthenticationChallenge
         # @api private
-        # @return [Hash, nil] the continueWithAuth arguments a handler answered with, or nil while none has
-        attr_reader :answer
+        def initialize(original, network)
+          @original = original
+          @network = network
+          @answered = false
+        end
 
         # @api private
-        def initialize(original)
-          @original = original
-          @answer = nil
+        # @return [Boolean] whether the browser took an answer, or the request was gone before one reached it
+        def answered?
+          @answered
         end
 
         # @return [String] the id the browser gave the request
@@ -55,6 +58,7 @@ module Selenium
         # Answers the challenge with these credentials.
         # @param username [String]
         # @param password [String]
+        # @raise [Error::WebDriverError] if the challenge was already answered, or the browser refuses the answer
         def authenticate(*positional, **credentials)
           unless positional.empty?
             WebDriver.logger.deprecate('AuthenticationChallenge#authenticate with a positional username and password',
@@ -64,7 +68,7 @@ module Selenium
           end
           credentials = BiDi::Protocol::Network::AuthCredentials.new(username: credentials.fetch(:username),
                                                                      password: credentials.fetch(:password))
-          answer_with(action: :provide_credentials, credentials: credentials)
+          settle(action: :provide_credentials, credentials: credentials)
         end
 
         # @deprecated Return without answering, which leaves the challenge to the next handler and then the browser.
@@ -75,8 +79,9 @@ module Selenium
         end
 
         # Answers the challenge with none, so the request ends with the response that challenged it.
+        # @raise [Error::WebDriverError] if the challenge was already answered, or the browser refuses the answer
         def cancel
-          answer_with(action: :cancel)
+          settle(action: :cancel)
         end
 
         private
@@ -84,11 +89,14 @@ module Selenium
         # TODO: make public once the request and response handlers settle what the unmodified event looks like
         attr_reader :original
 
-        def answer_with(**answer)
-          raise Error::WebDriverError, 'the challenge was already answered; a handler answers it once' if @answer
+        def settle(**answer)
+          raise Error::WebDriverError, 'the challenge was already answered; a handler answers it once' if @answered
 
-          @answer = answer
-          nil
+          @network.continue_with_auth(request: id, **answer)
+          @answered = true
+        rescue Error::NoSuchRequestError => e
+          @answered = true
+          WebDriver.logger.error("The challenged request is gone, so it was not answered: #{e.message}", id: :network)
         end
       end # AuthenticationChallenge
     end # Network

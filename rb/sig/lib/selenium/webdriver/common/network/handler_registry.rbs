@@ -62,9 +62,9 @@ module Selenium
 
         def dispatch: (BiDi::Protocol::Network::AuthRequiredParameters params) -> void
 
-        def consult: (AuthenticationChallenge challenge, Array[Handler] handlers) -> Hash[Symbol, untyped]
+        def consult: (AuthenticationChallenge challenge, Array[Handler] handlers) -> Symbol?
 
-        def answer: (AuthenticationChallenge challenge, Hash[Symbol, untyped] args) -> void
+        def answer: (AuthenticationChallenge challenge, Symbol action) -> void
       end
     end
   end

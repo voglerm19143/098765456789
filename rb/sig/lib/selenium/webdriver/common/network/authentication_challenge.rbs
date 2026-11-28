@@ -22,11 +22,13 @@ module Selenium
       class AuthenticationChallenge
         @original: BiDi::Protocol::Network::AuthRequiredParameters
 
-        @answer: Hash[Symbol, untyped]?
+        @network: untyped
 
-        attr_reader answer: Hash[Symbol, untyped]?
+        @answered: bool
 
-        def initialize: (BiDi::Protocol::Network::AuthRequiredParameters original) -> void
+        def initialize: (BiDi::Protocol::Network::AuthRequiredParameters original, untyped network) -> void
+
+        def answered?: () -> bool
 
         def id: () -> String
 
@@ -34,17 +36,17 @@ module Selenium
 
         def request: () -> Hash[String, untyped]
 
-        def authenticate: (*String positional, **String credentials) -> nil
+        def authenticate: (*String positional, **String credentials) -> void
 
         def skip: () -> nil
 
-        def cancel: () -> nil
+        def cancel: () -> void
 
         private
 
         attr_reader original: BiDi::Protocol::Network::AuthRequiredParameters
 
-        def answer_with: (**untyped answer) -> nil
+        def settle: (**untyped answer) -> void
       end
     end
   end
