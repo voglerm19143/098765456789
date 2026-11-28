@@ -287,7 +287,7 @@ module Selenium
 
         it 'consults no further handler once the request is gone' do
           connection.errors['network.continueWithAuth'] = 'no such request'
-          allow(WebDriver.logger).to receive(:error)
+          allow(WebDriver.logger).to receive(:warn)
           first = add(logging(:first))
           second = add(proc(&:cancel))
 
@@ -302,12 +302,24 @@ module Selenium
         it 'logs a default answer the browser refuses, since no handler caused it' do
           logged = Queue.new
           allow(WebDriver.logger).to receive(:error) { |message, **opts| logged << message if opts[:id] == :network }
+          connection.errors['network.continueWithAuth'] = 'unknown error'
+          handle = add
+
+          emit_challenge(intercepts: [registry.intercept(handle)])
+
+          expect(logged.pop(timeout: 5)).to match(/Could not answer the authentication challenge: .*UnknownError/)
+          expect { errors.check }.not_to raise_error
+        end
+
+        it 'warns when the request is gone before the default answer reaches it' do
+          logged = Queue.new
+          allow(WebDriver.logger).to receive(:warn) { |message, **opts| logged << message if opts[:id] == :network }
           connection.errors['network.continueWithAuth'] = 'no such request'
           handle = add
 
           emit_challenge(intercepts: [registry.intercept(handle)])
 
-          expect(logged.pop(timeout: 5)).to match(/Could not answer the authentication challenge: .*NoSuchRequestError/)
+          expect(logged.pop(timeout: 5)).to include('request for https://example.com/ is gone')
           expect { errors.check }.not_to raise_error
         end
 

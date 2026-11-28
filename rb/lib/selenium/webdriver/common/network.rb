@@ -33,6 +33,13 @@ module Selenium
       REFERENCE = 'https://www.selenium.dev/documentation/warnings/bidi-implementation/'
 
       # @api private
+      # Expected when a page navigates or closes while one of its requests is held
+      def self.log_gone(event, error)
+        WebDriver.logger.warn("The request for #{event.url} is gone, so it was not settled (#{error.message.strip})",
+                              id: :network)
+      end
+
+      # @api private
       def initialize(bridge)
         initialize_legacy(bridge)
         @registry = HandlerRegistry.new(bridge)
@@ -41,7 +48,7 @@ module Selenium
       #
       # Adds a handler for the authentication challenges of the URLs it applies to. The handler added last is
       # consulted first, until one answers the challenge; a challenge no handler answers is left to the browser.
-      # A handler that raises cancels the challenge, and what it raised is raised by the next command.
+      # A handler that raises before answering cancels the challenge, and what it raised is raised by the next command.
       #
       # @param username [String] deprecated; use #add_authentication
       # @param password [String] deprecated; use #add_authentication

@@ -138,6 +138,8 @@ module Selenium
         # TODO: consider letting users register their own handler for errors their code can neither cause nor prevent
         def answer(challenge, action)
           @network.continue_with_auth(request: challenge.id, action: action)
+        rescue Error::NoSuchRequestError => e
+          Network.log_gone(challenge, e)
         rescue Error::WebDriverError => e
           WebDriver.logger.error("Could not answer the authentication challenge: #{e.class}: #{e.message}",
                                  id: :network)

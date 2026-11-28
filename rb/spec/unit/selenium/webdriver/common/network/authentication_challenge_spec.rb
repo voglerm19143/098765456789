@@ -83,10 +83,10 @@ module Selenium
         expect(answers.map { |answer| answer['action'] }).to eq(%w[cancel provideCredentials])
       end
 
-      it 'logs instead of raising when the request is gone, which settles the challenge' do
+      it 'warns instead of raising when the request is gone, which settles the challenge' do
         connection.errors['network.continueWithAuth'] = 'no such request'
 
-        expect { challenge.cancel }.to have_error(:network)
+        expect { challenge.cancel }.to have_warning(:network, %r{request for https://example\.com/secure is gone})
         expect(challenge).to be_answered
       end
     end

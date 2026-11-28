@@ -27,6 +27,8 @@ module Selenium
 
       @registry: HandlerRegistry
 
+      def self.log_gone: (AuthenticationChallenge event, Error::WebDriverError error) -> void
+
       def initialize: (untyped bridge) -> void
 
       def network: () -> BiDi::Network

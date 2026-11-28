@@ -96,7 +96,7 @@ module Selenium
           @answered = true
         rescue Error::NoSuchRequestError => e
           @answered = true
-          WebDriver.logger.error("The challenged request is gone, so it was not answered: #{e.message}", id: :network)
+          Network.log_gone(self, e)
         end
       end # AuthenticationChallenge
     end # Network
