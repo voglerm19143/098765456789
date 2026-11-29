@@ -17,20 +17,24 @@
 
 use crate::config::ManagerConfig;
 use crate::downloads::parse_json_from_url;
-use crate::files::BrowserPath;
+use crate::files::{BrowserPath, collect_files_from_cache, find_latest_from_cache};
 use crate::metadata::{
     create_driver_metadata, get_driver_version_from_metadata, get_metadata, write_metadata,
 };
 use crate::mirror::{Assets, MIRROR_URL, SeleniumRelease};
-use crate::{Logger, OFFLINE_REQUEST_ERR_MSG, SNAPSHOT, SeleniumManager, parse_version};
+use crate::{
+    CANARY, LATEST_RELEASE, Logger, NIGHTLY, OFFLINE_REQUEST_ERR_MSG, SNAPSHOT, SeleniumManager,
+    parse_version,
+};
 use anyhow::Error;
 use anyhow::anyhow;
 use reqwest::Client;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::mpsc;
 use std::sync::mpsc::{Receiver, Sender};
+use walkdir::DirEntry;
 
 pub const GRID_NAME: &str = "grid";
 const GRID_RELEASE: &str = "selenium-server";
@@ -57,6 +61,16 @@ impl GridManager {
         let browser_name = GRID_NAME;
         let driver_name = GRID_RELEASE;
         let mut config = ManagerConfig::default(browser_name, driver_name);
+        // A pinned Grid version must resolve to that exact jar. When the request
+        // names a concrete version, turn off the cache fallback so a missing jar
+        // errors out instead of silently returning a different cached version.
+        // An empty version ("latest"), "nightly" and "canary" name a moving
+        // target, so they keep the fallback.
+        let is_moving_target = driver_version.is_empty()
+            || driver_version.eq_ignore_ascii_case(NIGHTLY)
+            || driver_version.eq_ignore_ascii_case(CANARY)
+            || driver_version.eq_ignore_ascii_case(LATEST_RELEASE);
+        config.fallback_driver_from_cache = is_moving_target;
         config.driver_version = driver_version;
         let (tx, rx): (Sender<String>, Receiver<String>) = mpsc::channel();
         Ok(Box::new(GridManager {
@@ -298,7 +312,105 @@ impl SeleniumManager for GridManager {
         false
     }
 
+    // The cached Grid artifact is a jar with the version in its name,
+    // e.g. <cache>/grid/4.54.0/selenium-server-4.54.0.jar. The shared matcher
+    // expects the driver name plus the binary extension, which is
+    // "selenium-server" on Linux and "selenium-server.exe" on Windows, so it
+    // only finds the jar on macOS, where the name match is "contains".
+    // This manager matches the jar by name and extension instead.
+    fn is_driver(&self, entry: &DirEntry) -> bool {
+        let prefix = format!("{GRID_RELEASE}-");
+        let suffix = format!(".{GRID_EXTENSION}");
+        let is_grid_jar = entry
+            .file_name()
+            .to_str()
+            .map(|name| name.starts_with(&prefix) && name.ends_with(&suffix))
+            .unwrap_or(false);
+
+        entry.path().is_file() && is_grid_jar
+    }
+
+    // The shared cache lookup takes the last file of a lexicographic walk, so
+    // it ranks 4.9.0 above 4.54.0. This manager compares the version in each
+    // jar's parent directory instead. A nightly jar lives in a version
+    // directory with a SNAPSHOT suffix, so that suffix must not drop it.
+    fn find_best_driver_from_cache(&self) -> Result<Option<PathBuf>, Error> {
+        let cache_path = self.get_cache_path()?.unwrap_or_default();
+        let jars = collect_files_from_cache(&cache_path, |entry| self.is_driver(entry));
+        // A nightly request resolves to a concrete "-SNAPSHOT" version before
+        // the download is attempted. Treat that resolved version as a snapshot
+        // request too, so a failed nightly download still prefers a cached
+        // snapshot over a numerically newer stable jar.
+        let driver_version = self.get_driver_version();
+        let want_snapshot = self.is_nightly(driver_version) || driver_version.contains(SNAPSHOT);
+
+        let mut best: Option<((Vec<u64>, bool), PathBuf)> = None;
+        let mut best_snapshot: Option<((Vec<u64>, bool), PathBuf)> = None;
+        for jar in jars {
+            let Some(version) = jar.parent().and_then(version_from_dir_name) else {
+                continue;
+            };
+
+            let is_newer = match &best {
+                Some((best_version, _)) => &version > best_version,
+                None => true,
+            };
+
+            if is_newer {
+                best = Some((version.clone(), jar.clone()));
+            }
+
+            if version.1 {
+                let is_newer_snapshot = match &best_snapshot {
+                    Some((best_version, _)) => &version > best_version,
+                    None => true,
+                };
+
+                if is_newer_snapshot {
+                    best_snapshot = Some((version, jar));
+                }
+            }
+        }
+
+        // A nightly request must use its cached snapshot, even when a newer
+        // stable jar is also in the cache.
+        if want_snapshot {
+            if let Some((_, jar)) = best_snapshot {
+                return Ok(Some(jar));
+            }
+        }
+
+        if let Some((_, jar)) = best {
+            return Ok(Some(jar));
+        }
+
+        // Keep the old behaviour for a jar outside a version-named directory.
+        find_latest_from_cache(&cache_path, |entry| self.is_driver(entry))
+    }
+
     fn get_snap_path(&self) -> Option<PathBuf> {
         None
     }
+}
+
+// A cache directory is named after the version, for example "4.54.0" or, for
+// a nightly build, "4.54.0-SNAPSHOT". Return the numeric parts and a flag
+// that marks a snapshot, so a nightly jar still takes part in the ranking.
+fn version_from_dir_name(dir: &Path) -> Option<(Vec<u64>, bool)> {
+    let name = dir.file_name()?.to_str()?;
+    let (numeric, is_snapshot) = match name.strip_suffix(SNAPSHOT) {
+        Some(prefix) => (prefix.trim_end_matches(|c| c == '-' || c == '.'), true),
+        None => (name, false),
+    };
+
+    let parts = numeric
+        .split('.')
+        .map(|part| part.parse::<u64>().ok())
+        .collect::<Option<Vec<u64>>>()?;
+
+    if parts.is_empty() {
+        return None;
+    }
+
+    Some((parts, is_snapshot))
 }
